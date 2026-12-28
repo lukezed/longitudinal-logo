@@ -1,0 +1,23 @@
+# Raw simulation results and compiled Stan models (see README)
+/results/
+
+# Quarto and LaTeX output
+/paper/.quarto/
+/paper/*_files/
+/paper/*.pdf
+/paper/arxiv.tar.gz
+/paper/*.tex
+/paper/*.log
+/paper/*.aux
+/paper/*.ttt
+/paper/*.fff
+/paper/*.docx
+/paper/*.html
+
+# R and system files
+Rplots.pdf
+.Rhistory
+.RData
+.Rproj.user/
+*.Rproj
+.DS_Store

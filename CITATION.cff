@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: Please cite the paper if you use this code.
+title: "Don't Default to Pointwise LOO/WAIC on Your Longitudinal Models: Evidence and Guidance for Target-Aligned Bayesian Model Comparison"
+authors:
+  - family-names: Zhang
+    given-names: Chi
+    orcid: https://orcid.org/0000-0002-9535-6186
+license: MIT
+repository-code: https://github.com/lukezed/longitudinal-logo

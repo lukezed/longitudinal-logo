@@ -1,0 +1,830 @@
+---
+title: "Don't Default to Pointwise LOO/WAIC on Your Longitudinal Models: Evidence and Guidance for Target-Aligned Bayesian Model Comparison"
+shorttitle: "Target-Aligned Bayesian Model Comparison"
+author:
+  - name: Chi Zhang
+    corresponding: true
+    orcid: 0000-0002-9535-6186
+    email: chi.zhang.edu@gmail.com
+    affiliations:
+      - ref: ecnu
+      - ref: mie
+affiliations:
+  - id: ecnu
+    name: East China Normal University
+    department: Faculty of Education
+    address: "3663 North Zhongshan Road, Putuo Campus"
+    city: Shanghai
+    postal-code: "200062"
+    country: China
+  - id: mie
+    name: The University of Manchester
+    department: Manchester Institute of Education
+author-note:
+  disclosures:
+    conflict-of-interest: "There is no conflict of interest."
+abstract: |
+  Most psychological studies compare Bayesian longitudinal models as if the data were cross-sectional: by how well the models predict single observations, using leave-one-out cross-validation (LOO) or WAIC alone. However, longitudinal observations are not independent. Each observation is predicted from the same person's other waves, past and future, and this leakage can hide real differences between people and favor models that forecast poorly. We therefore compared LOO and WAIC with two alternatives, leaving out whole persons (leave-one-group-out, LOGO) and leaving out future waves (leave-future-out, LFO), in 1,500 simulated panels with designs common in psychology and known predictive accuracy. When a large person-level effect was present in panels of 200 people, LOO detected the effect by two standard errors in 24% of 4-wave panels but only 2% of 20-wave panels; LOGO detected the effect in 48% and 100%. LOGO produced no false positives when the effect was absent. Forecasting posed a separate problem. When growth leveled off in a way no candidate captured, a logarithmic curve forecast best in 92% of panels, yet LOO and LOGO always selected a more flexible spline; LFO selected a logarithmic curve in 95%. For comparing Bayesian longitudinal models, we therefore recommend LOGO as the default and LFO for forecasting. Please don't LOO/WAIC your longitudinal models.
+keywords: [Bayesian model comparison, cross-validation, information criteria, longitudinal data, multilevel models]
+bibliography: ref.bib
+csl: _extensions/wjschne/apaquarto/apa.csl
+# cited only inside the kbl of Table 1, which citeproc does not read; without the first line apaquarto marks them as meta-analyzed
+meta-analysis: false
+nocite: |
+  @abdurahman2025target, @dao2024effici, @kucharsky2021waldem, @lithander2021correc, @quandt2026disent, @rodriguez2025drinki, @bloom2024identi, @clark2025academ, @hayes2023reinfo, @ribeirosantiago2025longit, @spiliopoulos2023varian, @clarke2025learn, @yarrow2023best, @dean2023contin, @rast2022new, @rey-saez2026unifie
+format:
+  wjschne/apaquarto-pdf:
+    documentmode: man
+    floatsintext: true
+    pdf-engine: xelatex
+    keep-tex: false
+    mainfont: "Times New Roman"
+    tbl-cap-location: top
+    header-includes:
+      - \usepackage{needspace}
+      - \AtBeginDocument{\interfootnotelinepenalty=10000 \dimen\footins=\textheight}
+      - \AtBeginDocument{\hyphenpenalty=10000 \emergencystretch=3em}
+      - \AtBeginEnvironment{tabular}{\noindent\linespread{1}\selectfont}
+      - \AtBeginEnvironment{apafloatnote}{\linespread{1.1}\footnotesize}
+      - \AtBeginDocument{\abovedisplayshortskip=\abovedisplayskip \belowdisplayshortskip=\belowdisplayskip}
+      - '\AtBeginEnvironment{Shaded}{\linespread{1}\selectfont}'
+      - '\renewcommand{\apafloattitle}[1]{{\par\Needspace{7\baselineskip}\noindent\bfseries #1\par\nopagebreak}}'
+      - '\renewcommand{\apafloatcaption}[1]{{\par\noindent\itshape\interlinepenalty10000 #1\par\nopagebreak}}'
+  pdf:                      # arXiv version
+    documentclass: article
+    papersize: letter
+    geometry: margin=1in
+    number-sections: true
+    pdf-engine: pdflatex
+    keep-tex: true
+    tbl-cap-location: top
+    fig-pos: "tbp"
+    tbl-pos: "tbp"
+    colorlinks: true
+    template-partials: [arxiv_partials/title.tex, arxiv_partials/before-body.tex]
+    filters:
+      - at: pre-ast
+        path: arxiv.lua
+    include-in-header:
+      text: |
+        \usepackage{needspace}
+        \usepackage{flafter} % floats never precede their first mention
+        \usepackage{caption}
+        \captionsetup{font=small,labelfont=bf,labelsep=period}
+        \AtBeginDocument{\setlength{\tabcolsep}{5pt}}
+        \widowpenalty=10000 \clubpenalty=10000
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| include: false
+library(knitr)
+library(kableExtra)
+
+# csv text to a data frame; "(@key)" becomes a linked year, a minus before a digit a real minus sign
+tab <- function(csv) {
+  d <- read.csv(text = csv, check.names = FALSE, colClasses = "character")
+  d[] <- lapply(d, \(x) gsub("@([a-z-]+([0-9]{4})[a-z]+)", "\\\\citeproc{ref-\\1}{\\2}", x))
+  d[] <- lapply(d, \(x) gsub("(?<![\\w$-])-(?=\\d)", "$-$", x, perl = TRUE))
+  d
+}
+
+# table style; w = relative column widths that fill the text block
+apa_kbl <- function(d, align, w = NULL, gap = "", size = 9) {
+  k <- kbl(d, format = "latex", booktabs = TRUE, escape = FALSE, align = align, linesep = gap) |>
+    kable_styling(font_size = size, position = "left", full_width = FALSE)
+  for (j in seq_along(w)) {
+    k <- column_spec(k, j, width = sprintf("%.2fcm", w[j] / sum(w) * (16.5 - 0.424 * ncol(d))))
+  }
+  k
+}
+
+# result tables: means over 50 data sets, "2-SE rule (1-SE rule)"
+picks <- subset(read.csv("../data/picks.csv"), set == "main")
+contrasts <- subset(read.csv("../data/contrasts.csv"), contrast == "person_effect")
+both <- function(d, y, cells, digits) {
+  m <- tapply(y, list(d$cell, d$criterion, d$rule), mean)[as.character(cells), , , drop = FALSE]
+  f <- function(x) formatC(x, format = "f", digits = digits)
+  array(paste0(f(m[, , "2"]), " (", f(m[, , "1"]), ")"), dim(m)[1:2], dimnames(m)[1:2])
+}
+res_table <- function(cells, label) {
+  e <- rbind(transform(contrasts, rule = 1), transform(contrasts, rule = 2))
+  ev <- both(e, 100 * (e$diff > e$rule * e$se), cells, 0)
+  lo <- both(picks, picks$loss_new, cells, 1)
+  k <- picks[match(cells, picks$cell), ]; stopifnot(!is.unsorted(k$effect)); crit <- c("WAIC", "LOO", "LOGO")
+  d <- data.frame(Condition = label(k), ev[, crit], lo[, crit])
+  names(d) <- c("Condition", crit, crit); rownames(d) <- NULL
+  apa_kbl(d, "lrrrrrr", w = c(31, 11, 11, 11, 12, 12, 11))
+}
+s3_table <- function(cells = c(29, 31, 32, 30), crit = c("WAIC", "LOO", "LOGO", "LFO")) {
+  p <- picks[picks$cell %in% cells, ]; v <- function(y, digits) as.vector(t(both(p, y, cells, digits)[, crit]))
+  curve <- function(x) v(100 * grepl(x, p$model), 0)
+  data.frame(Criterion = crit, Log. = curve("log"), Quadratic = curve("quad"), Spline = curve("spline"),
+    `Person-level predictor (\\%)` = v(100 * grepl("^b_", p$model), 0), `Next wave` = v(p$loss_future, 1), `Next two waves` = v(p$loss_future2, 1),
+    `New people` = v(p$loss_new, 1), check.names = FALSE) |>
+    apa_kbl("lrrrrrrr", w = c(11, 12, 12, 12, 15, 12, 12, 14))
+}
+
+# bold row groups; pack_rows() keeps only the first backslash of a label, so all are doubled first
+groups <- function(k, index) {
+  names(index) <- gsub("\\", "\\\\", names(index), fixed = TRUE)
+  pack_rows(k, index = index, escape = FALSE)
+}
+```
+
+Psychologists often compare several Bayesian models of the same longitudinal data, in which the same people are measured over several waves.^[We use *wave* for any occasion on which people are measured, whether it is a wave of a panel, a day of a diary or a trial of an experiment [@fitzmaurice2011applie; @keintzel2026analyz; @volpert-esmond2018using].] The comparison can settle what a study concludes, such as whether a predictor matters or what shape growth takes. When models are compared by predictive accuracy, the usual criteria are leave-one-out cross-validation [LOO&#59; @vehtari2017practia] and the widely applicable information criterion [WAIC&#59; @watanabe2010asymptb]. Both score a model one observation at a time.
+
+With longitudinal data, scoring single observations leaks information. The model that predicts a person's score at one wave has also learned from that person's other waves, including later ones. LOO and WAIC therefore measure how well a model fills in a wave for someone already in the sample, whereas many studies aim to generalize to new people or to forecast later waves. A study can thus end up with the model that best fills in missing waves when its target was new people or later waves. Two existing alternatives correspond to these aims. Leave-one-group-out cross-validation (LOGO) predicts all of a person's waves from other people's data [@merkle2019bayesi; @riha2026approx], and leave-future-out cross-validation (LFO) predicts later waves from earlier ones [@burkner2020approx].
+
+This article examines how far this leakage changes which model is chosen, and whether LOGO and LFO lead to better choices. We first explain the leakage and show that applied research still relies on LOO and WAIC. We then simulate panel data, for which we know how well each model really predicts, and compare the criteria in two situations that correspond to the two aims above. In the first, a researcher wants to generalize to new people and asks whether a stable difference between people, such as their average level of stress, should be in the model. In the second, a researcher wants to forecast later waves and has to choose the shape of growth, such as a straight line or a flexible curve. We end with an R function that computes LOGO and with guidance on which criterion to use.
+
+# Information Leakage: LOO and Its Alternatives
+
+In the week of the 1929 crash, the humorist Will Rogers explained how to invest without gambling: "buy some good stock and hold it till it goes up, then sell it. If it don't go up, don't buy it" [@rogers1949autobio, p. 212]. The advice cannot fail, because it uses tomorrow's price to decide what to buy today.
+
+Finance has a name for making this mistake in earnest: *look-ahead bias*, the use of later information when a strategy is tested on past prices [@banz1986sample; @lopezdeprado2018advance]. Machine learning calls the general problem *leakage*: a model is trained on information that would not be available at the moment of prediction [@kaufman2012leakag]. One survey documents it in 17 research fields [@kapoor2023leakag]. Yet in applied Bayesian modeling the problem seems not to have received the attention it deserves.
+
+When Bayesian models are compared by how well they predict, the usual criteria are *pointwise*: they score a model one observation at a time. The most common of them is LOO.^[WAIC is common too. @watanabe2010asymptb proved that LOO and WAIC are asymptotically equivalent when observations are independent and identically distributed. The argument below applies to both, so WAIC is not discussed separately.] Put simply, LOO is what its name says: a statistic formed by leaving one observation out, predicting it from all the others and adding up the results over every observation. Mathematically,
+$$
+\mathrm{elpd}_{\mathrm{LOO}} = \sum_{j=1}^{n} \log p(y_j \mid \mathbf{y}_{-j}), \qquad
+p(y_j \mid \mathbf{y}_{-j}) = \int p(y_j \mid \theta)\; p(\theta \mid \mathbf{y}_{-j})\; d\theta ,
+$$ {#eq-loo}
+where $y_j$ is the observation left out, $\mathbf{y}_{-j}$ the data that remain and $\theta$ the parameters of the model. A model scores well when it assigns high probability density to the values that were observed. The sum estimates its *expected log predictive density* (elpd), which is its accuracy for new observations that arise in the same way as the old ones.
+
+With longitudinal data, LOO breaks the rule against leakage. When a student's score at wave 3 is left out and predicted from the other waves, for example, the model has already seen the score at wave 4 (@fig-holdout). In financial terms, someone who has already seen what was left of share prices in 2009 is more likely than others to see the crash of 2008 coming. Thus, we can rewrite the longitudinal version of LOO as:
+$$
+p(y_{it} \mid \mathbf{y}_{i,-t}, \mathbf{y}_{-i}) = \iint p(y_{it} \mid b_i, \theta)\; p(b_i, \theta \mid \mathbf{y}_{i,-t}, \mathbf{y}_{-i})\; db_i\, d\theta .
+$$ {#eq-loo-long}
+Here, $y_{it}$ is the score of person $i$ at wave $t$, $\mathbf{y}_{i,-t}$ the scores of person $i$ at all other waves, and $\mathbf{y}_{-i}$ the data of everybody else. The parameters $b_i$ belong to person $i$ (e.g., a personal intercept and slope), whereas $\theta$ is shared by everyone. The leakage enters through $\mathbf{y}_{i,-t}$. LOO predicts $y_{it}$ from all the other waves of person $i$, but at wave $t$ a researcher never has access to the scores from wave $t+1$ onward.^[@eq-loo-long is written for waves that are independent given $b_i$ and $\theta$. With autocorrelated residuals, the first factor is conditioned on the person's other waves as well.] LOO is a suitable test when the aim is to fill gaps in a person's record. Most studies with longitudinal data in psychology, however, aim to forecast later waves or to generalize to people outside the sample, such as other bilingual children [@chaparro-moreno20255year] or future trauma patients [@held2023more; see also @merkle2019bayesi]. For these aims, LOO conditions on data that would not be available at the time of prediction.
+
+For the aim of forecasting, leave-future-out cross-validation (LFO) avoids the leakage by predicting each wave from the earlier waves alone [@burkner2020approx; @tashman2000outofs]. Mathematically,
+$$
+\mathrm{elpd}_{\mathrm{LFO}} = \sum_{t=L}^{T-1} \sum_{i=1}^{N} \log p(y_{i,t+1} \mid \mathbf{y}_{i,1:t}, \mathbf{y}_{-i,1:t}),
+$$ {#eq-lfo-intro}
+where $L$ is the number of waves in the first training set.
+
+LFO has two drawbacks for psychology. It was developed for single series observed at many time points, such as the yearly flowering dates of Kyoto's cherry trees [@burkner2020approx], whereas psychological data more often follow many people over limited (or even few) waves. In a review of 186 studies using the popular random-intercept cross-lagged panel model, the median was 1,380 people and four waves [@dang2026fittin]. LFO also wastes information. By convention, several early waves are set aside as the first training set ($L$ in @eq-lfo-intro), and none of them is ever predicted. When a panel has only a few waves, this loss can be fatal.
+
+![What Each Criterion Holds Out](../figures/fig_holdout_grid.pdf){#fig-holdout width=95% apa-note="Dashed frames mark what is held out in one step. The step is repeated until every observation (LOO), every later wave (LFO) or every person (LOGO) has had its turn. LOO = leave-one-out; LFO = leave-future-out; LOGO = leave-one-group-out."}
+
+The other approach serves the aim of generalizing to new people. Leave-one-group-out cross-validation (LOGO), with the person as the group,^[We say *person* to ease communication. The group can be understood more broadly as any unit that contributes several observations, e.g., a classroom, a school or a clinic.] leaves out all of a person's waves at once and predicts them from everybody else's data [@merkle2019bayesi; @riha2026approx; @vehtari2017practia]:
+$$
+\begin{aligned}
+\mathrm{elpd}_{\mathrm{LOGO}} &= \sum_{i=1}^{N} \log p(\mathbf{y}_i \mid \mathbf{y}_{-i}), \\
+p(\mathbf{y}_i \mid \mathbf{y}_{-i}) &= \int \left[ \int p(\mathbf{y}_i \mid b_i, \theta)\; p(b_i \mid \theta)\; db_i \right] p(\theta \mid \mathbf{y}_{-i})\; d\theta .
+\end{aligned}
+$$ {#eq-logo}
+The difference from @eq-loo-long lies in the distribution of $b_i$. LOO uses its posterior distribution given the person's other waves. LOGO uses the population distribution $p(b_i \mid \theta)$, because none of the person's own waves is available. LOGO therefore avoids the leakage in LOO. In the literature, the two are also called the *conditional* (LOO) and the *marginal* (LOGO) approach [@merkle2019bayesi].
+
+# Applied Research Still Relies on Pointwise Criteria
+
+None of this is news to methodologists [e.g., @geisser1979predic; @rice1991estima; @stone1974crossv; @vehtari2002bayesi], yet empirical studies still rely mostly on pointwise criteria (i.e., LOO and WAIC). One reason is that LFO and LOGO have rarely been offered as ready-made tools. Popular packages offer LOO as the default and approximate it by Pareto-smoothed importance sampling [PSIS&#59; @burkner2017brmsb; @vehtari2017practia]. PSIS needs only a single fit and the log-likelihood of each observation. Comparable tools for LOGO have appeared only recently [@luo2026bayesi; @riha2026approx], and the approximation to LFO was built for single series [@burkner2020approx]. Researchers thus "usually rely on the default settings of software, without being fully aware of how information criteria were calculated" [@luo2026bayesi, p. 14]. In recent years, meanwhile, Bayesian and computational modeling have spread through psychology because they are flexible and quantify uncertainty [@vandeschoot2017system], and longitudinal data are increasingly modeled in this way. The criteria for comparing the models have not kept pace, and we expect that some published conclusions have already suffered.
+
+To see what applied researchers have done since @merkle2019bayesi recommended LOGO-type criteria for practice and @burkner2020approx explored LFO for Bayesian time-series models, we searched APA PsycArticles for empirical studies published from 2021 to 2026. We found 99 that compared Bayesian models of longitudinal data by cross-validation or an information criterion.^[We searched the full text of the database through EBSCOhost on December 23, 2026, with the query TX (WAIC OR LOOIC OR "PSIS-LOO" OR "LOO-CV" OR ELPD) OR (TX (Stan OR brms OR JAGS OR PyMC OR blavaan OR hBayesDM OR MCMC) AND TX ("leave-one-out" OR "leave-one-group-out" OR "leave-one-subject-out" OR "leave-one-participant-out" OR "leave-future-out" OR "k-fold")). Of the 189 records returned, 90 were screened out: 40 did not measure the same people repeatedly, 32 did not compare Bayesian models in this way and 18 reported no empirical data from people. The search illustrates current practice and is not exhaustive.] Most of them are experiments with many trials per person, and 22 are panel or diary studies. LOO or WAIC was the only criterion in 88 of the 99 articles (89%; @tbl-practice). Five held out persons or integrated their parameters out, and one of the five also held out future waves. Three articles report whether their criterion was computed reliably, and five discuss what it predicts. Some authors sound frustrated with their options. @dean2023contin [p. 10] did "not want future information to infect the assessment of current information," but with 5,979 short series they found that LFO "becomes impractical because each individual event series is relatively short." @rast2022new [p. 863] concede that cross-validation techniques "are not generally recommended on time-series," and defend LOO on the grounds that they were not predicting new data. Others point to the cost: fitting a complex model "can take days of computer time, which makes repeated evaluation for cross-validation impractical" [@dao2024effici, p. 220; see also @kucharsky2021waldem]. Applied researchers still appear to lack a practical gold standard and the evidence to inform one.
+
+::: {#tbl-practice}
+
+```{r}
+tab(r"---(
+Practice,\shortstack[r]{All\\($N = 99$)},\shortstack[r]{Panel or diary\\($n = 22$)},Articles in the less common rows
+LOO or WAIC only,88 (89\%),17 (77\%),
+"K-fold or split-half, persons not held out or grouping not stated",6 (6\%),2 (9\%),Abdurahman et al. (@abdurahman2025target); Dao et al. (@dao2024effici); Kucharský et al. (@kucharsky2021waldem); Lithander et al. (@lithander2021correc); Quandt et al. (@quandt2026disent); Rodríguez et al. (@rodriguez2025drinki)
+"Persons held out, or their parameters integrated out",5 (5\%),3 (14\%),Bloom et al. (@bloom2024identi); Clark and Hall (@clark2025academ); Hayes and Wedell (@hayes2023reinfo); Ribeiro Santiago et al. (@ribeirosantiago2025longit); Spiliopoulos and Hertwig (@spiliopoulos2023varian)
+Future waves held out,1 (1\%),1 (5\%),Bloom et al. (@bloom2024identi)
+Reports whether the criterion was computed reliably,3 (3\%),1 (5\%),Clark and Hall (@clark2025academ); Clarke and Hunt (@clarke2025learn); Yarrow et al. (@yarrow2023best)
+"Discusses what the criterion predicts, or leakage",5 (5\%),1 (5\%),Dean and Taylor (@dean2023contin); Hayes and Wedell (@hayes2023reinfo); Kucharský et al. (@kucharsky2021waldem); Rast et al. (@rast2022new); Rey-Sáez et al. (@rey-saez2026unifie)
+)---") |>
+  apa_kbl("lrrl", w = c(34, 12, 16, 38), gap = "\\addlinespace")
+```
+
+How 99 Articles Compared Bayesian Models of Longitudinal Data
+:::
+
+# Prior Relevant Work and the Present Studies
+
+Several simulation studies have compared LOO-like (conditional) and LOGO-like (marginal) criteria by how often each selects the model that generated the data. LOGO-like criteria generally did better [@ariyo2022bayesi; @ariyo2022model; @ariyo2022bayesia; @du2023compar; @quintero2018compar; @tong2022impact]. Two simulations are closest to ours. @ariyo2020bayesi simulated children measured at four ages, with a stable difference between girls and boys. Conditional WAIC missed the difference in 49% of the data sets, and marginal WAIC in 6%. @devine2026compar simulated multilevel data and compared models that differed in predictors or slopes within clusters. The advantage of LOGO-like criteria was slight.
+
+The present studies extend these simulations in four ways. First, we add LFO [@burkner2020approx], which to our knowledge has not been compared with LOO and LOGO in panels of many people. Second, we include first-order autoregressive, AR(1), residuals, a next step named by @ariyo2020bayesia. Third, we vary the length of the panel from 4 to 20 waves. Finally, we calculate how well each candidate would in fact predict new people and later waves.
+
+In a closely related article, @luo2026bayesi also warn researchers about the default criteria and provide an R package, `bleval`, that computes marginal criteria. For models with AR(1) residuals, however, the brms helper of `bleval` drops the autoregressive term without a warning.^[See <https://github.com/luoxh3/bleval/issues/2> (commit 665df8d, March 2026).] Building on @riha2026approx, we therefore wrote a closed-form version of LOGO for Gaussian models that handles AR(1) residuals (`marginal_logo()`; see @apx-estimation).
+
+The aim of the three studies below is to give practitioners evidence they can see at a glance: don't LOO/WAIC your longitudinal models.
+
+# General Method
+
+## Overview
+
+We conducted three simulation studies, organized by the two aims discussed above. The first aim is to generalize to new people. Here a criterion should detect whether a stable difference between people, such as their average level on a predictor, matters for the outcome. Study 1 addresses the first aim with 200 people and four or eight waves. The effect varies from absent to large, and the residuals are independent or autocorrelated. Study 2 examines whether the results hold with 400 people or 20 waves. The second aim is to forecast later waves. Here a criterion should select the growth curve that best predicts the waves to come. In Study 3, growth over eight waves either levels off or continues.
+
+All three studies follow the same steps. We simulate panel data from a known model, with 50 data sets per condition, and fit several candidate models to each data set (@apx-estimation). Each criterion then selects one of the candidates. Because we know the model that generated the data, we can calculate how accurately every candidate predicts new data and check whether the criterion selected a good one. All outcomes are Gaussian, so that the random effects can be integrated out exactly in LOGO and in the true accuracy for new people.
+
+The simulations are meant to resemble research practice. The panels follow designs that are common in psychology, and we used the inexpensive version of a criterion wherever it is reliable. LOO and LOGO are therefore computed with PSIS, whereas LFO required exact refits.
+
+## True Predictive Accuracy
+
+We calculate the true predictive accuracy of every fitted candidate for two tasks: predicting new people and forecasting later waves.
+
+For new people, we simulate $N_{\mathrm{new}} = 5{,}000$ further persons from the data-generating model. The accuracy of a candidate is the log density it assigns to all waves of a new person, given that person's covariates, summed over persons and rescaled to a sample of $N$:
+$$
+\mathrm{elpd}_{\mathrm{new}} = \frac{N}{N_{\mathrm{new}}} \sum_{j=1}^{N_{\mathrm{new}}}
+\log \left[ \frac{1}{S} \sum_{s=1}^{S} p(\tilde{\mathbf{y}}_j \mid \theta^{(s)}) \right],
+$$ {#eq-oracle-new}
+where $\tilde{\mathbf{y}}_j$ contains the waves of new person $j$ and $\theta^{(s)}$ is one of $S = 400$ evenly spaced posterior draws. The random effects of the new person are integrated out with @eq-marg below.
+
+For later waves, the accuracy is the expected log density of each person's next wave, given the observed panel $\mathbf{y}$, and uses all posterior draws:
+$$
+\mathrm{elpd}_{\mathrm{future}} = \sum_{i=1}^{N}
+\mathbb{E}\!\left[\log p(y_{i,T+1} \mid \mathbf{y})\right].
+$$ {#eq-oracle-future}
+The expectation is taken over the true distribution of $y_{i,T+1}$ and computed by Gauss–Hermite quadrature [@liu1994note], a standard method for integrals over a normal distribution. We used 20 nodes. In a numerical check, 120 nodes gave the same values to six decimal places. In Study 3 we also calculate the average over waves $T+1$ and $T+2$.
+
+## Model Comparison Criteria
+
+*WAIC and LOO.* Both condition on the random effects and are computed with the R package `loo`. Instead of refitting the model for every observation, LOO uses PSIS: it reweights the posterior draws of a single fit to approximate the posterior without that observation [@vehtari2017practia; @vehtari2024pareto]. For models with autoregressive residuals, both criteria use the density of an observation given the person's other waves [@burkner2021effici]. The reliability of PSIS is judged by the Pareto-$\hat{k}$ diagnostic, and values above 0.7 indicate an unreliable estimate. Such values occurred for 0.4% of the observations, for which we did not refit the model.^[As a check of the approximation, we replaced LOO by 10-fold cross-validation over observations, which refits the model for every fold, in four conditions (200 data sets). Under the 2-SE rule described below, LOO and 10-fold cross-validation selected the same model in 170 data sets. In the other 30 the selected models differed in whether the person-level predictor was included, and the differences went in both directions: only LOO included it in 14 data sets, and only 10-fold cross-validation in 16. In Study 3, LOO and 10-fold cross-validation always selected the same shape of growth.]
+
+*LOGO.* For Gaussian models, the random effects can be integrated out in closed form. The waves of person $i$ then follow a multivariate normal distribution:
+$$
+\log p(\mathbf{y}_i \mid \theta^{(s)}) = \log \mathcal{N}\!\left(
+\mathbf{y}_i \mid \mathbf{X}_i \boldsymbol\beta^{(s)},\;
+\mathbf{Z}_i \mathbf{D}^{(s)} \mathbf{Z}_i^\top + \boldsymbol\Sigma_i^{(s)}
+\right),
+$$ {#eq-marg}
+where $\mathbf{X}_i$ and $\mathbf{Z}_i$ are the design matrices of the fixed and random effects, $\mathbf{D}^{(s)}$ is the covariance matrix of the random effects and $\boldsymbol\Sigma_i^{(s)}$ is the covariance matrix of the residuals. With independent residuals, $\boldsymbol\Sigma_i = \sigma^2 \mathbf{I}$ for each draw. With AR(1) residuals, its element for waves $t$ and $u$ is $\sigma^2 \varphi^{|t - u|} / (1 - \varphi^2)$, where $\varphi$ is the estimated autocorrelation and $\sigma$ the standard deviation of the innovations.
+
+PSIS then reweights the draws from the full data so that they approximate a fit without person $i$ (@eq-psis-logo in @apx-estimation). PSIS with integrated random effects is one of the 11 estimators compared by @riha2026approx, who integrate out the random effects by a Laplace approximation that is exact for Gaussian models. Like LOO, LOGO with PSIS needs a single fit. When $\hat{k}$ exceeded 0.7 for a person, we refitted the model without that person. A refit was necessary 39 times in 16,100 fitted models. All of these steps are carried out by `marginal_logo()` (@apx-logo).
+
+*LFO.* The model is fitted to waves 1 to $t$ and used to predict wave $t + 1$. The process is repeated for $t = L, \dots, T - 1$ (@eq-lfo-intro). All person means and time variables are recomputed from waves 1 to $t$. The first training set has $L = 3$ waves when $T = 4$ and $L = 4$ when $T = 8$. In Study 3 it has $L = 5$. LFO therefore scores one wave per person when $T = 4$, four when $T = 8$ and three in Study 3.^[More training waves leave fewer waves to predict, whereas fewer training waves make the first predictions unstable. The curves in Study 3 have up to three parameters for time and therefore need more training waves. In Study 3, longer training sets led to the same shape of growth under the 2-SE rule in at least 92% of the data sets of each condition. The selected model was more sensitive to the split in Study 1.] @burkner2020approx approximate the refits by PSIS and found the approximation accurate for single series, the setting that later work has kept [@cooper2025crossv; @zhang2026invest]. We had planned to use PSIS for LFO as well, but the approximation almost always failed in panels of many people (@apx-psis-lfo), so we refit the model at every step. Because exact refits are costly, LFO was computed in 10 conditions: all four of Study 3 and six of the core conditions of Study 1.^[These are the four conditions with $\Delta = 0.8$ and the two with $\Delta = 0$ and $\phi = 0.6$.]
+
+## Comparing the Criteria
+
+For two candidate models, the difference in elpd is the sum of the differences over the units that a criterion holds out: observations for WAIC and LOO, persons for LOGO. LFO differences are also summed by person. The standard error of the difference is computed from the same units [@vehtari2017practia]. With $n$ units and a standard deviation $s_d$ of their differences, the standard error equals $\sqrt{n}\,s_d$.
+
+We apply a strict and a more lenient selection rule. The strict *2-SE rule* selects the simplest model within two standard errors of the model with the highest score, and we report the results mainly by this rule. It follows the convention in applied Bayesian modeling [e.g., @burkner2021bayesic; @zhang2026reusabc]. The cost is that the rule leaves out a real effect when the criterion provides only weak evidence for it (< 2 *SE*). We therefore also report the *1-SE rule*, which is used with cross-validation to limit overfitting [@yates2023cross] and accepts a more complex model more readily. The simplest model is the one with the fewest additions to a random-intercept model with independent residuals. The person-level predictor, each random slope and the autoregressive term each count as one addition. In Study 3, a quadratic curve also counts as one and a spline as two, whereas the random slopes for time are not counted.^[The quadratic model has two random slopes for time, and the other models have one. If the second slope were counted, the results would change noticeably only in the condition in which growth continues. Under the 2-SE rule, the quadratic curve would then be selected in 49 (WAIC), 42 (LOO), 31 (LOGO) and 47 (LFO) of the 50 data sets instead of in all of them, and the spline in the others.] If several models are equally simple, the one with the highest score is selected.
+
+We report three outcomes:
+
+1. *Evidence for a person-level effect* (Studies 1 and 2). Two models that differ only in this effect are compared.^[In the condition with correlated random effects, the two models also differ in the predictor that has the random slope (see @apx-estimation).] We count the data sets in which a criterion favors the model with the effect by more than two standard errors, and by more than one. When the effect is absent, such a result is a false positive. With 50 data sets per condition, a percentage has a standard error of at most 7 points.
+2. *Selected model.* We record which candidate each criterion selects under each rule.
+3. *Loss of accuracy.* The loss is the difference in true predictive accuracy between the best candidate and the selected one. It is zero when the criterion selects the best model for the task. Gains and losses are reported in points of elpd per 100 people. A loss of 10 points, for example, means that the model assigns about 10% less probability density to the data of a typical person.
+
+## Estimation
+
+All models were fitted in brms with weakly informative priors and four chains (@apx-estimation).
+
+Conditions that differ only in the size of the effect or in the autocorrelation use the same random draws, which makes comparisons between them more precise. All data sets are included in the analyses. Among the 16,100 models fitted to full panels, 17 had $\hat{R} > 1.05$ and 23 had divergent transitions, affecting 36 of the 1,500 data sets. Divergences were more frequent in the refits for LFO (160 of 13,650), mostly in autoregressive models fitted to few waves. In the Study 3 condition with autocorrelated residuals, we therefore refitted the autoregressive models for LFO with the random effects integrated out. None of these fits had divergences, and LFO selected the same model in all 50 data sets under both rules.
+
+Code, seeds and the full design are available at <https://github.com/lukezed/longitudinal-logo>, and the raw results at <https://doi.org/10.5281/zenodo.25718141>.
+
+# Study 1: Person-Level Predictors in Stationary Panels
+
+Study 1 asks whether the criteria detect that a person's average level on a predictor matters for the outcome. Researchers face this question when they separate a predictor into differences between people and changes within a person. For example, people who are more stressed on average may have poorer sleep, over and above the effect of a stressful day. The panels are *stationary*: means, variances and autocorrelations do not change over waves.
+
+## Design
+
+For person $i$ at wave $t$, the predictor is the sum of a stable level and a fluctuation around it:
+$$
+x_{it} = \bar{x}_i + w_{it}, \qquad \bar{x}_i \sim \mathcal{N}(0, 1), \qquad w_{it} = 0.8\, w_{i,t-1} + \nu_{it},
+$$ {#eq-x}
+where $w_{it}$ has a variance of 1. The outcome is
+$$
+y_{it} = 0.2\,\mathrm{age}_i + 0.2\,\mathrm{female}_i + 0.2\,\mathrm{ses}_i
+ + \beta_b \bar{x}_i + (\beta_w + u_{1i})\,w_{it} + u_{0i} + e_{it},
+$$ {#eq-y}
+where $\beta_w = 0.4$ is the average within-person effect, $\beta_b$ is the between-person effect, and the random intercepts and slopes are $u_{0i} \sim \mathcal{N}(0, 1)$ and $u_{1i} \sim \mathcal{N}(0, 0.45^2)$. The residuals follow $e_{it} = \phi\,e_{i,t-1} + \varepsilon_{it}$. Their variance is 1 for every value of $\phi$, so that autocorrelation is not confounded with the amount of residual variance.
+
+The size of the person-level effect is $\Delta = \beta_b - \beta_w$, the difference between the two effects. When $\Delta = 0$, the two effects are equal. A person's average level then adds nothing beyond the predictor itself, and we say that the person-level effect is absent. We call $\Delta = 0.4$ a moderate and $\Delta = 0.8$ a large effect. The core design is a 3 (effect: $\Delta = 0, 0.4, 0.8$) $\times$ 2 (autocorrelation: $\phi = 0, 0.6$) $\times$ 2 (waves: $T = 4, 8$) design with $N = 200$. Six further conditions each change one feature of the condition with $\Delta = 0.8$, $\phi = 0.6$ and $T = 8$: weaker autocorrelation of the residuals ($\phi = 0.3$), weaker autocorrelation of the unrelated predictor described below (0.3 instead of 0.8), measurement error in the predictor (reliability 0.7), a half-normal prior with scale 0.5 on the standard deviations of the random effects, correlated random effects ($\rho = 0.4$), and 20% missing waves.
+
+## Candidate Models
+
+The analyst does not know $\bar{x}_i$ and uses the mean of the observed waves, `x1m`, together with the deviation from this mean, `x1c`. The mean is an imperfect measure of the stable level, with a reliability of .56 at $T = 4$ and .62 at $T = 8$. A model with the *raw* predictor `x1` assumes that the between-person and within-person effects are equal. A *within-between* model has separate coefficients for `x1m` and `x1c`. Comparing the raw and the within-between model shows whether a criterion detects the person-level effect.
+
+@tbl-cands lists the 11 candidates, which cross the raw and the within-between version of the predictor with different random effects, with and without AR(1) residuals. One further model includes `x1c` only. Some candidates have a random slope for an unrelated predictor, `z1`, which varies over waves with an autocorrelation of 0.8 and has no effect on the outcome. All candidates include age, gender, socioeconomic status and `z1` as covariates.
+
+::: {#tbl-cands apa-note="Prefix: raw = raw predictor x1; b = within-between, with x1c and x1m; w = x1c only; AR1 = autoregressive residuals. Suffix: ri = random intercept only; x1 = random slope for the predictor; x1z1 = random slopes for the predictor and for z1. The raw and within-between models have the same random slope, for x1c, so that they differ only in the person-level effect. In the condition with correlated random effects, the raw models have a random slope for x1 instead. A dash marks a combination that was not fitted."}
+
+```{r}
+tab(r"---(
+Residuals,Raw (\texttt{x1}),Within-between (\texttt{x1c + x1m}),Within (\texttt{x1c})
+Independent,\texttt{raw\_ri},\texttt{b\_ri},--
+AR(1),\texttt{AR1\_raw\_ri},\texttt{AR1\_b\_ri},--
+Independent,\texttt{raw\_x1},\texttt{b\_x1},\texttt{w\_x1}
+AR(1),\texttt{AR1\_raw\_x1},\texttt{AR1\_b\_x1},--
+Independent,--,\texttt{b\_x1z1},--
+AR(1),--,\texttt{AR1\_b\_x1z1},--
+)---") |>
+  apa_kbl("llll", w = c(22, 24, 34, 20)) |>
+  groups(c("Random part \\texttt{(1 | id)}" = 2, "Random part \\texttt{(1 + x1c || id)}" = 2, "Random part \\texttt{(1 + x1c + z1 || id)}" = 2)) |>
+  add_header_above(c(" " = 1, "Fixed effect of the predictor" = 3))
+```
+
+Candidate Models in Studies 1 and 2
+:::
+
+## Predictions
+
+We expected WAIC and LOO to understate the value of the person mean for predicting new people, because these criteria already use the person's other waves to estimate the random intercept. We also expected them to overstate the value of the random slope for `z1` and of the autoregressive term, because both improve the fit to the fluctuations of a person already in the sample. LOGO was expected to agree with the true accuracy for new people.
+
+A random slope or an autoregressive term can also improve prediction for new people. If the model omits the autocorrelation of the residuals, a random slope for the autocorrelated predictor `z1` accounts for part of the correlation. The prediction therefore concerns the amount by which WAIC and LOO exceed the true gain for new people.
+
+## Results
+
+### Evidence for the Person-Level Effect
+
+LOGO detected a large person-level effect far more often than LOO (@tbl-s1). In the core design with eight waves, LOGO favored the model with the effect by more than two standard errors in at least 90% of the data sets, and LOO in at most 20%. With four waves, LOGO detected the effect in 48% to 62% of the data sets and LOO in about a quarter. Under the 1-SE rule, which requires less evidence, LOO detected the large effect in most data sets, though still less often than LOGO and with more false positives.
+
+The reason is that LOO understated how much the person-level effect improves prediction for new people. With eight waves and independent residuals, the true gain was 7.5 points of elpd per 100 people (plotted in @fig-waves, in Study 2). LOGO estimated a gain of 7.3 points and LOO a gain of 2.3. When LOO predicts one wave, the model has already seen the same person's other waves. The other waves show how high the person's outcome usually is, so the person's average level on the predictor seems to add little. For a new person, no other waves are available.
+
+The higher detection rate of LOGO did not come with more false positives. When the effect was absent, LOGO never favored the model with the effect by more than two standard errors, and LOO almost never did. A moderate effect, however, was too small for either criterion to detect reliably in these panels.
+
+The advantage of LOGO for a large effect held in all six conditions that changed one feature of the design. The gap in detection rates was smallest when the predictor was measured with error, because LOO detected the effect more often and LOGO detected the effect in every data set. The effect is easier to detect in this condition because measurement error weakens the within-person effect more than the between-person effect and so widens the difference between the two effects. @tbl-apx-results in the appendix gives the gains for every condition.
+
+::: {#tbl-s1 apa-note="Main entries refer to the 2-SE rule and entries in parentheses to the 1-SE rule. Evidence = percentage of 50 data sets in which the model with the person-level effect (`b_x1`, or `AR1_b_x1` when residuals are autocorrelated) is favored over the same model with the raw predictor by more than two (one) standard errors; when there is no effect, these are false positives. $T$ = number of waves; $\\phi$ = autocorrelation of the residuals. Loss = mean loss of accuracy for new people, in points of elpd per 100 people, of the model selected from all 11 candidates; lower values are better. The last six conditions have $\\Delta = 0.8$, $\\phi = 0.6$ and $T = 8$ except for the feature named. The text reports LOO; the results for WAIC usually lay close to those for LOO."}
+
+```{r}
+res_table(c(1, 4, 7, 10, 2, 5, 8, 11, 3, 6, 9, 12:18), function(k) ifelse(k$cell <= 12, sprintf("$\\phi = %s$, $T = %d$", k$phi, k$T),
+  c("Residual autocorrelation 0.3", "\\texttt{z1} autocorrelation 0.3", "Predictor reliability 0.7", "Half-normal prior", "Correlated random effects", "20\\% missing waves")[pmax(k$cell - 12, 1)])) |>
+  groups(c("No effect ($\\Delta = 0$)" = 4, "Moderate effect ($\\Delta = 0.4$)" = 4, "Large effect ($\\Delta = 0.8$)" = 4, "Large effect, one feature changed" = 6)) |>
+  add_header_above(c(" " = 1, "Evidence (%)" = 3, "Loss for new people" = 3))
+```
+
+Study 1: Evidence for the Person-Level Effect and Loss of Accuracy
+:::
+
+### Evidence for Random Slopes and Autoregressive Terms
+
+LOO understated the value of a stable difference between people but overstated the value of random slopes and of the autoregressive term. @tbl-s1w compares pairs of models that differ in one of these terms, for the condition with a large effect, eight waves and autocorrelated residuals. In points, the overstatement was largest for the autoregressive term, where LOO reported almost twice the true gain. The overstatement did not change the conclusion, because the autoregressive term belongs in the model and both LOO and LOGO favored the term in every data set. LOO also overstated the value of the random slope of the predictor, which is a real feature of the data. The pattern was similar across the conditions of Studies 1 and 2 (@fig-gain). The estimates of LOGO lay around the true gains, whereas LOO was too low for the person-level effect and usually too high for the other two terms.
+
+LOO and LOGO disagreed about the random slope of `z1`, the predictor that has no effect on the outcome. Consider an analyst who ignores the autocorrelation of the residuals and compares two models without an autoregressive term, one with and one without the random slope of `z1`. The slope improves prediction for new people by 5 points, because it absorbs part of the autocorrelation. LOGO estimated the gain accurately. Because a gain of 5 points often stayed within two standard errors, LOGO favored the slope in only 34% of the data sets. LOO put the gain at more than twice the true value and favored the slope in 94%. An analyst who relies on LOO would therefore wrongly conclude that people differ in the effect of `z1`. The remedy is to model the autocorrelation. With an autoregressive term in both models, the slope brought no gain, and neither criterion favored it.
+
+::: {#tbl-s1w apa-note="$N = 200$, $T = 8$, $\\phi = 0.6$, $\\Delta = 0.8$. Gain = mean improvement in elpd per 100 people when the term is added; the true gain refers to new people. The last two columns give the percentage of 50 data sets in which the term is favored by more than two standard errors. The models compared are, from top to bottom, `AR1_b_x1` and `b_x1`, `AR1_b_x1` and `AR1_b_ri`, `b_x1z1` and `b_x1`, and `AR1_b_x1z1` and `AR1_b_x1`."}
+
+```{r}
+terms <- read.csv("../data/contrasts.csv")
+w <- c(ar_term = "Autoregressive term", x1_slope = "Random slope of the predictor", z1_slope_no_ar = "Random slope of \\texttt{z1}, autocorrelation ignored", z1_slope = "Random slope of \\texttt{z1}, autocorrelation modeled")
+g <- function(cr, y) sapply(names(w), function(k) { d <- terms[terms$cell == 12 & terms$contrast == k & terms$criterion == cr, ]; stopifnot(nrow(d) == 50); mean(y(d)) })
+n1 <- function(x) sub("^-", "$-$", sub("^-0.0$", "0.0", sprintf("%.1f", x))); gain <- function(d) d$diff / 2; ev2 <- function(d) 100 * (d$diff > 2 * d$se)
+data.frame(Term = w, True = n1(g("LOO", function(d) d$true_new / 2)), LOO = n1(g("LOO", gain)), LOGO = n1(g("LOGO", gain)), LOO = g("LOO", ev2), LOGO = g("LOGO", ev2), check.names = FALSE, row.names = NULL) |>
+  apa_kbl("lrrrrr", w = c(42, 11, 11, 11, 12, 13)) |>
+  add_header_above(c(" " = 1, "Gain (points)" = 3, "Evidence (%)" = 2))
+```
+
+Study 1: Value of Random Slopes and the Autoregressive Term
+:::
+
+![Studies 1 and 2: Estimated and True Gain From the Person-Level Effect, Random Slope and Autoregressive Term](../figures/fig_gain.pdf){#fig-gain width=95% apa-note="The closer the points lie to the dashed line, the more accurate the criterion. Above the line, a criterion overstates how much a term improves the predictions, and below the line it understates it. The three terms are the effect of a person's average level on the predictor (left), differences between people in the effect of the predictor (middle) and the correlation between successive residuals of a person (right). Each simulated data set gives one point for LOO and one for LOGO, and separate clusters of points come from different conditions. Gain = improvement in elpd when the term is added to the model; the true gain refers to new people. The scales differ between the panels."}
+
+### Predictive Accuracy for New People
+
+Overlooking a large effect made predictions for new people worse. In the four core conditions with a large effect, the models selected by LOGO under the 2-SE rule lost at most 3.0 points (@tbl-s1). The models selected by LOO lost 18.4 points with eight waves and independent residuals, and 3.7 to 6.5 points in the other three conditions.
+
+With eight waves and independent residuals, where the loss was largest, LOO almost never selected the within-between model. In about half of the data sets, LOO selected the raw model, which assumes that the between-person and within-person effects are equal. In most of the other data sets, LOO selected the model with `x1c` alone, which has no information about the person's average level. For new people, the model with `x1c` alone loses about four times as much accuracy as the raw model, but LOO rated the two models as almost equally good (see the note to @tbl-apx-results). With autocorrelated residuals, LOO did not select the model with `x1c` alone, because this model had no version with an autoregressive term.
+
+LOGO often left out the random slope of the predictor, although people truly differ in the within-person effect. In the core conditions with four waves, LOGO almost always left out the slope, and so did LOO in most data sets. With eight waves, LOGO kept the slope in most data sets and LOO in nearly all (@tbl-apx-results). LOGO estimated the value of the slope accurately, but the evidence often remained below two standard errors. LOO overstated the value of the slope and therefore kept the slope more often. When the person-level effect was moderate or absent, LOGO therefore selected worse models than LOO, although the difference in loss was always smaller than two points. Under the 1-SE rule, LOGO kept the slope more often, and the difference almost disappeared.
+
+### Predictive Accuracy for the Next Wave
+
+For the second aim, forecasting the next wave of the same people, LFO should have the advantage, because only LFO tests forecasts. In the stationary panels of Study 1, however, LFO selected worse models for forecasting than LOO and LOGO (@tbl-s1f). Under the 2-SE rule, the models selected by LFO predicted the next wave less accurately than the models selected by LOO or LOGO in all six conditions in which LFO was computed. The differences were small, between 0.6 and 2.1 points. LFO scores only the later waves and trains the model on fewer data. The evidence from LFO is therefore weaker, and the 2-SE rule more often selects a model that is too simple.
+
+::: {#tbl-s1f apa-note="Mean loss of accuracy for the next wave, in points of elpd per 100 people. Lower values are better. Main entries refer to the 2-SE rule and entries in parentheses to the 1-SE rule. LFO was computed in these six conditions only."}
+
+```{r}
+k <- c(4, 10, 3, 6, 9, 12); f <- picks[match(k, picks$cell), ]
+d <- data.frame(ifelse(f$effect == 0, "None", "Large"), sprintf("$\\phi = %s$, $T = %d$", f$phi, f$T), both(picks, picks$loss_future, k, 1)[, c("LOO", "LOGO", "LFO")])
+names(d) <- c("Person-level effect", "Condition", "LOO", "LOGO", "LFO"); rownames(d) <- NULL
+apa_kbl(d, "llrrr", w = c(25, 27, 16, 16, 16))
+```
+
+Study 1: Loss of Accuracy for the Next Wave
+:::
+
+# Study 2: Sample Size and Panel Length
+
+Study 2 asks whether the results of Study 1 change with more people or more waves, the two features of a panel that researchers can choose.
+
+## Design
+
+The data-generating model, the candidate models and the covariates are those of Study 1. Study 2 extends the condition with $N = 200$, $T = 8$ and $\phi = 0.6$ in two directions, to more people ($N = 400$, $T = 8$) and to more waves ($N = 200$, $T = 20$). Each extension is crossed with the three effect sizes, which gives a 2 (extension) $\times$ 3 (effect: $\Delta = 0, 0.4, 0.8$) design. Two further conditions with $\Delta = 0.8$ and $N = 200$ show whether the result depends on the exact number of waves ($T = 12$, $\phi = 0.6$) or on autocorrelation ($T = 20$, $\phi = 0$). The reliability of the person mean rises with the number of waves, to .67 at $T = 12$ and .74 at $T = 20$. WAIC, LOO and LOGO were computed in all conditions.
+
+## Predictions
+
+We expected the same direction of results as in Study 1. We made no prediction about how the size of the differences between criteria would change with $N$ or $T$.
+
+## Results
+
+### Evidence for a Large Effect by Number of Waves
+
+More waves widened the gap between LOO and LOGO (@fig-waves). With independent residuals, the true gain from a large effect tripled between 4 and 20 waves, from 4.0 to 12.6 points per 100 people. The gain estimated by LOGO rose with the true gain, whereas the gain estimated by LOO fell from 3.1 to 1.0 points. LOO detected the effect under the 2-SE rule in 24% of the data sets with 4 waves and in 2% with 20 waves. For LOGO, the figures were 48% and 100%. The pattern was the same with autocorrelated residuals. Even under the 1-SE rule, LOO missed the effect in more than half of the data sets with 20 waves.
+
+The gain estimated by LOO declines because LOO holds out only a single wave. The person's remaining waves are used to estimate the random intercept, and the estimate of the intercept becomes more precise with more waves. The person mean then has little left to add. For a new person, no outcome has been observed, and the person mean of the predictor remains informative. The value of the person mean even increases with the number of waves, for two reasons. A mean of more waves measures the stable level of the predictor more reliably, and knowing the person's level helps to predict each additional wave.
+
+![Evidence for a Large Person-Level Effect by Number of Waves](../figures/fig_person_effect.pdf){#fig-waves width=95% apa-note="*N* = 200 and $\\Delta$ = 0.8, with 50 data sets per point. The top row shows the mean difference in elpd between the models with and without the effect. The bands contain the middle 80% of the data sets. True gain = the difference in accuracy for new people. The conditions with four and eight waves are from Study 1. Twelve waves were simulated only with autocorrelated residuals."}
+
+### Evidence for a Large Effect by Number of People
+
+More people strengthened the evidence but did not correct the underestimate by LOO (@tbl-s2). With eight waves and 400 instead of 200 people, LOO detected the large effect in 40% instead of 20% of the data sets, and LOGO in all of them. At both sample sizes, LOO put the gain per 100 people at less than a quarter of the true value (@tbl-apx-results).
+
+::: {#tbl-s2 apa-note="Main entries refer to the 2-SE rule and entries in parentheses to the 1-SE rule. Evidence and loss are defined as in Table 3; lower losses are better. The conditions with $N = 200$ and $T = 8$ are repeated from Study 1. The conditions differ in the number of people ($N$), the number of waves ($T$) and the autocorrelation of the residuals ($\\phi$)."}
+
+```{r}
+res_table(c(10, 35, 33, 11, 36, 34, 12, 19, 22, 23, 24), function(k) sprintf("$N = %d$, $T = %d$, $\\phi = %s$", k$N, k$T, k$phi)) |>
+  groups(c("No effect ($\\Delta = 0$)" = 3, "Moderate effect ($\\Delta = 0.4$)" = 3, "Large effect ($\\Delta = 0.8$)" = 5)) |>
+  add_header_above(c(" " = 1, "Evidence (%)" = 3, "Loss for new people" = 3))
+```
+
+Study 2: Evidence for the Person-Level Effect and Loss of Accuracy
+:::
+
+### Evidence for Moderate and Absent Effects
+
+With more people or more waves, the advantage of LOGO for a moderate effect became clearer. Under the 1-SE rule, LOGO detected the effect in more than 80% of the data sets, and LOO in at most 42%. Under the 2-SE rule, LOGO still missed the effect in most data sets (@fig-detection).
+
+False positives remained rare. When the effect was absent, LOO and LOGO favored the model with the effect by more than two standard errors in at most 4% of the data sets.
+
+![Detection of the Person-Level Effect by Its True Size](../figures/fig_detection.pdf){#fig-detection width=95% apa-note="Top row: 2-SE rule. Bottom row: 1-SE rule. Autocorrelated residuals ($\\phi = 0.6$), with 50 data sets per point. Vertical bars are 95% credible intervals of the percentages (uniform prior). When there is no effect, the percentages are false positives. Symbols are shifted sideways where they would overlap. The panels on the left are from Study 1."}
+
+### Evidence for a False Random Slope When Autocorrelation Is Ignored
+
+More data strengthened the evidence for the false random slope of `z1`. Without an autoregressive term, the slope does improve prediction, because the slope absorbs part of the autocorrelation, and the improvement becomes clearer in a larger panel. With autocorrelated residuals and more people or more waves than in Study 1, LOGO favored the slope in most data sets, and LOO in all data sets (@tbl-apx-results and @fig-false-slope).
+
+### Predictive Accuracy for New People
+
+With more data, LOGO no longer selected worse models than LOO in any condition. The random slope of the predictor, which LOGO had often left out in Study 1, was now kept in every data set (@tbl-apx-results). For a large effect, the models selected by LOGO were almost as accurate as the best candidate, whereas those selected by LOO lost 4.3 to 23.4 points per 100 people. The loss under LOO increased with the number of waves. As in Study 1, the loss was largest with independent residuals, where LOO selected the model with `x1c` alone in about half of the data sets.
+
+# Study 3: Extrapolating Growth Curves
+
+Study 3 asks whether the criteria select the growth curve that forecasts best. Researchers who model development or learning often use such curves to describe how a trajectory will continue. A curve that fits the observed waves closely may still extrapolate poorly beyond the last wave. We also ask which criterion selects the better model for new people, and whether LOO again misses a person-level effect.
+
+## Design
+
+Logistic growth is simulated for $N = 200$ persons over $T = 8$ waves:
+$$
+y_{it} = \beta_b x_i + b_{0i} + (1 + b_{1i})\,g_c(t) + e_{it}, \qquad
+g(t) = \frac{4}{1 + \exp[-0.9(t - t_0)]},
+$$ {#eq-growth}
+where $x_i \sim \mathcal{N}(0, 1)$ is a person-level predictor that does not vary over waves, so that the person-level effect is simply its coefficient $\beta_b$, $g_c(t)$ is $g(t)$ minus its mean over the eight waves, and the random effects are $b_{0i} \sim \mathcal{N}(0, 0.8^2)$ and $b_{1i} \sim \mathcal{N}(0, 0.45^2)$. The residuals have a standard deviation of 0.7. The parameter $t_0$ is the wave at which growth is fastest. With $t_0 = 3.5$, growth has largely leveled off by wave 8. With $t_0 = 7$, growth continues after the last wave.
+
+In three conditions growth levels off: one has independent residuals and $\beta_b = 1$, one has autocorrelated residuals ($\phi = 0.5$) and $\beta_b = 1$, and one has independent residuals and no person-level effect ($\beta_b = 0$). In the fourth, growth continues, with independent residuals and $\beta_b = 1$.
+
+## Candidate Models
+
+Seven candidates have independent residuals: a linear model with the person-level predictor, and logarithmic, quadratic and natural cubic spline models (three degrees of freedom), each with and without it. All have a random intercept and random slopes for time. The slopes follow the shape of the curve, except in the spline models, which have a random linear slope.^[A random effect for each of the three spline terms would have added parameters that are difficult to estimate with eight waves.] In the condition with autocorrelated residuals, the logarithmic, quadratic and spline models with the person-level predictor are also fitted with AR(1) residuals.
+
+None of these candidates has the true logistic shape, as will usually be the case in practice. In a second analysis we add a model with the true curve and the person-level predictor, in the condition with autocorrelated residuals also with an AR(1) term. All time variables are computed from the training waves only, and the outer knots of the splines are placed at the first and last training wave.
+
+## Predictions
+
+When growth levels off and the true curve is not among the candidates, we expected WAIC, LOO and LOGO to select different curves from LFO. LOGO holds out whole persons, but the training data still contain all eight waves of the other people. None of these three criteria therefore tests a curve beyond the last wave. When the true curve is among the candidates, we expected all criteria to select it.
+
+## Results
+
+### Predictive Accuracy for Later Waves
+
+When growth leveled off, the models selected by LFO forecast the next waves better than the models selected by LOO and LOGO (@tbl-s3). LOO and LOGO selected the spline in all 150 data sets, although a logarithmic curve gave the best forecast of the next wave in 92% of the data sets (@tbl-apx-best). Under the 2-SE rule, LFO selected a logarithmic curve in 95% of the data sets. With independent residuals, the models selected by LOO and LOGO lost about 9 points for the next wave, and those selected by LFO less than 1. Under the 1-SE rule, which accepts complex models more readily, LFO selected the spline more often, and the loss rose to about 3 points. The pattern was the same for the average over the next two waves.
+
+With autocorrelated residuals, the advantage of LFO was much smaller (losses of 0.1 against 1.3 points). All criteria selected models with an autoregressive term. An autoregressive model carries part of the error at the last wave into the next forecast. The next forecast is thus partly corrected for the misfit of the curve at the last wave, so the choice of curve matters less.
+
+In the fourth condition, growth continued beyond the last wave, but at a falling rate. LFO had no advantage when growth continued. Under the 2-SE rule, all criteria selected the quadratic curve. For the next wave, the quadratic curve was close to the best candidate (losses of 0.3 to 0.4 points). For the wave after that, the quadratic curve forecast poorly, and a straight line was almost always the best candidate (@tbl-apx-best). A quadratic curve fitted to the first eight waves continues to accelerate, whereas true growth slows down. LFO could not reveal the poor forecast two waves ahead, because LFO was computed for forecasts one wave ahead.
+
+::: {#tbl-s3 apa-note="Main entries refer to the 2-SE rule and entries in parentheses to the 1-SE rule. Curve selected and person-level predictor = percentage of 50 data sets; models with and without the person-level predictor and with and without AR(1) residuals are combined for the curves. No criterion selected the linear model. With autocorrelated residuals, all candidates with AR(1) residuals contain the person-level predictor. Loss = mean loss of accuracy in points of elpd per 100 people; the loss for two waves is the average per wave."}
+
+```{r}
+s3_table() |>
+  groups(c("Growth levels off, independent residuals" = 4, "Growth levels off, autocorrelated residuals" = 4, "Growth levels off, no person-level effect" = 4, "Growth continues, independent residuals" = 4)) |>
+  add_header_above(c(" " = 1, "Curve selected (%)" = 3, " " = 1, "Loss of accuracy" = 3))
+```
+
+Study 3: Selected Models and Loss of Accuracy
+:::
+
+### Predictive Accuracy for New People
+
+When growth leveled off, the best curve for forecasting described new people poorly, so no single criterion served both aims (@fig-aims). The models selected by LFO lost 60 to 87 points per 100 people in predicting all eight waves of a new person, because the logarithmic curve follows the average trajectory less closely than the spline. In the condition with the largest loss, LFO also left out the person-level predictor in 62% of the data sets. The models selected by LOGO lost almost nothing.
+
+Study 3 also confirmed the main result of Studies 1 and 2 for growth models. In the two conditions with a person-level effect and independent residuals, LOGO always selected a model with the person-level predictor.^[With autocorrelated residuals, all models with an autoregressive term contained the person-level predictor, so the condition does not test the value of the predictor.] Under the 2-SE rule, LOO selected a model with the predictor in only 30% and 20% of the data sets, and the selected models lost more than 30 points for new people, whereas the models selected by LOGO lost almost nothing. Under the 1-SE rule, LOO included the predictor in more than 90% of the data sets, and most of the loss disappeared.
+
+![Accuracy of the Models Selected in Study 3](../figures/fig_two_aims.pdf){#fig-aims width=95% apa-note="Each point is one of the 200 data sets of Study 3; 2-SE rule. Accuracy is the true elpd per 100 people. On the dashed line, the criterion selected the most accurate candidate. The further a point lies below the line, the less accurate the selected model. Points form clusters because the conditions and the selected models differ. To reduce overlap, points are shifted slightly along the line, which leaves the loss unchanged. The scales differ between the rows."}
+
+### Model Selection With the True Curve Among the Candidates
+
+The criteria no longer disagreed once a model with the true curve was added. WAIC, LOO and LOGO selected the true curve in all 200 data sets, and LFO in all but one under the 2-SE rule.
+
+# Discussion
+
+We compared the conventional pointwise criteria (i.e., LOO and WAIC) with LOGO and LFO in three simulation studies. In Study 1, LOGO estimated the value of each model term for new people accurately, whereas LOO and WAIC undervalued a stable difference between people and overvalued random slopes and autoregressive residuals. In the core design with 200 people and eight waves, LOGO detected a large person-level effect by more than two standard errors in at least 90% of the data sets, and LOO in at most 20%. In Study 2, the detection rate rose from 48% with 4 waves to 100% with 20 waves for LOGO, but fell from 24% to 2% for LOO. With 400 people, LOO still missed the effect in 60% of the data sets. In Study 3, when growth leveled off, a logarithmic curve gave the best forecast of the next wave in 92% of the data sets. LFO selected a logarithmic curve in 95%, whereas LOO and LOGO always selected a more flexible spline. For new people, the spline was the most accurate curve.
+
+## Aligning the Criterion With the Research Question: LOGO as the Default
+
+Our major argument is that the criterion for comparing models should match the purpose of the modeling (@fig-choice). LOGO tests how well a model predicts new people, and LFO how well a model forecasts. It should be noted that many studies do not state their purpose, but the aim to generalize to new people is usually implicit in psychological research, where scientists "draw inferences about populations based on samples" [@simons2017constr, p. 1123]. For example, researchers who relate stress to sleep in a diary study of 200 students hope that the pattern found in this sample extends to a larger population, so that other students under more stress can also be expected to sleep worse. Trials that test whether an intervention reduces symptoms over several months also aim to generalize to a larger population, as do panel studies that follow how reading develops over the school years.
+
+In cross-sectional research, LOO is a special case of LOGO. Each person contributes one observation, so leaving out an observation means leaving out a person. Both criteria then follow the same general rule: when the conclusions concern new people, whole persons should be left out. With longitudinal data, LOO breaks the rule, because the person's other waves remain in the training data. LOGO still leaves out whole persons. We therefore recommend LOGO as the default for longitudinal data, and our simulations support the recommendation.
+
+In forecasting, what matters is the future course of the people who are already being observed. A clinician, for example, may want to know whether a patient who has recovered from depression is likely to relapse. A school may want to identify pupils who will fall behind next year, and a mobile intervention may need to offer support before a craving sets in. Only a person's earlier waves are available when a forecast is made, and LFO likewise predicts each wave from earlier waves alone.
+
+LOO serves a third purpose, which is to predict a missing wave from the person's earlier and later waves. To our knowledge, psychologists hardly ever compare longitudinal models in order to fill in a missing wave.
+
+![Choosing a Criterion From the Research Question](../figures/fig_workflow.pdf){#fig-choice width=95% apa-note="The lines are schematic trajectories of five people. Colored symbols mark what the researcher wants to predict. The criterion below each panel holds out the same part of the data (see Figure 1)."}
+
+## Strengths and Limits of LOGO
+
+LOGO is most clearly superior when a predictor differs between people and has a large effect. The advantage of LOGO also grows with the number of waves. A researcher who extends a diary study from 4 to 20 days would even become less likely to find a large person-level effect with LOO.
+
+The advantage of LOGO has limits. With four waves, a person's average level is measured imprecisely, and LOGO missed even a large effect about half the time. Moderate effects were usually missed, even with 400 people. We did not study smaller samples, but LOGO has one score per person, so with fewer people a real effect will more often go undetected. When the effect was moderate or absent, LOO even selected slightly better models than LOGO in some conditions. If a model ignores autocorrelated residuals, both LOGO and LOO can favor a random slope that does not exist. We therefore advise including an autoregressive term among the candidates.
+
+The type of effect may also explain why earlier simulations disagree. LOGO-like criteria had a clear advantage in @ariyo2020bayesi, where the candidates differed in a stable difference between girls and boys, and only a slight advantage in @devine2026compar, where the candidates differed in predictors and slopes within clusters.
+
+## LFO for Forecasting
+
+LFO is most useful when the outcome changes systematically over time and the candidate models imply different futures, as in Study 3. In panels without a trend, LFO offered no advantage and often selected a model that was too simple. LFO also needs enough waves to train the model and still leave some to predict. A study that aims both to forecast and to generalize to new people should report both LFO and LOGO.
+
+At present, however, there is no mature and practical way to compute LFO for panel data. We first intended to use the approximation that @burkner2020approx propose for single time series, which avoids most of the refits. We tested one version of the approximation, which failed in every panel with 100 or more people (@apx-psis-lfo). A single series loses one observation when a wave is held out, whereas a panel loses one observation from every person, and the approximation becomes less reliable as the number of people grows. LFO therefore requires exact refits, which can take days for a complex model. Researchers who complain that repeated fitting makes cross-validation impractical [@dao2024effici] thus have a point where LFO is concerned.
+
+When LFO is too costly, LOGO is a better fallback than LOO. Neither criterion tests a forecast, and in our simulations the models selected by LOGO and LOO predicted the next wave about equally well. LOGO, however, avoids the leakage from a person's other waves and still answers a clear question, namely how well the model predicts new people.
+
+Future work should develop a fast and reliable version of LFO for panels. One promising route is to integrate out the random effects before the approximation. In our tests with Gaussian models, the approximation without random effects was far more accurate and did not become less reliable with more people, although about a quarter of the cases would still have required a refit. An extension to other outcomes and an implementation in standard software would make LFO available to applied researchers.
+
+## One or Two Standard Errors
+
+We examined two rules for deciding when a more complex model is preferred. The main conclusions were the same under both rules, but the rules differed in how cautious the criteria were. Under the conventional 2-SE rule, LOGO was conservative: LOGO never signaled an absent effect but usually missed a moderate effect. Under the 1-SE rule, LOGO found moderate effects far more often, in about half of the panels with 200 people and eight waves and in most of the larger panels, and signaled an absent effect in at most 2% of the data sets (@fig-detection). LOO gained less from the change and favored an absent effect in up to 12%.
+
+We therefore suggest that the 1-SE rule be added to the convention when models are compared with LOGO. A difference of more than two standard errors can be reported as clear evidence, and a difference between one and two as tentative evidence, provided that autocorrelation has been modeled. @devine2026compar also found that wide intervals around the scores led to the simplest model too often. When LFO is used to choose between growth curves, we advise keeping the 2-SE rule, because LFO selected the overly flexible curve more often under the 1-SE rule.
+
+## Limitations
+
+Our simulations cover only some of the longitudinal designs used in psychology. The panels had 200 to 400 people and 4 to 20 waves, whereas experience sampling studies often follow fewer people over many more occasions. Because LOO fell further behind LOGO as the number of waves grew, we expect a gap of at least the same size in experience sampling data. How well LOGO performs with fewer than 200 people is less clear, and we consider sample size the most important question for future simulations.
+
+The simulated data were also simpler than many real data sets. All outcomes were continuous, although psychologists often analyze yes-or-no answers, ratings or counts. A person's other waves leak information about any type of outcome, but the consequences for model choice may be larger or smaller. The person-level effect, too, was of the simplest kind, a difference in average level. People can also differ in how strongly they react, for example when a stressful day disturbs the sleep of some people more than that of others. We expect LOO to undervalue predictors of such differences as well, because a person's other waves already show how strongly the person reacts.
+
+Applied researchers face two further complications. First, their candidates may all miss an important feature of the data, whereas the candidates in Studies 1 and 2 covered the main features of the data-generating model. In Study 3, the criteria disagreed about the shape of growth when the true curve was missing and almost always agreed once the true curve was added. The choice of criterion may therefore matter even more in applied work. Second, people are not always independent of one another, as partners in a couple or pupils in a classroom show. If the conclusions concern new couples or new classrooms, the whole couple or classroom should be left out.
+
+Finally, our version of LFO predicted only one wave ahead. When growth continued in Study 3, the curve selected by LFO forecast the next wave well but the wave after that poorly. Researchers who need longer forecasts should therefore leave out as many waves as they intend to predict.
+
+## Conclusion
+
+Pointwise criteria such as LOO and WAIC leak information when they are applied to longitudinal data, because each observation is evaluated by a model that has already learned from the same person's other waves. Pointwise criteria nevertheless remain the usual choice in applied research, where empirical guidance on the alternatives has been scarce. The present article evaluated two alternatives that avoid the leakage, LOGO and LFO, and provides guidance on when to use each of them.
+
+LOGO is appropriate when researchers aim to generalize to new people. Our simulations show that LOGO accurately estimates how much a model term contributes to this aim, whereas LOO understates the contribution of stable differences between people and often fails to detect even large ones. The shortcoming of LOO became more severe as the number of waves increased. Generalization to new people is also the implicit aim of most psychological research. Cross-sectional studies pursue the same aim when they use LOO, which is equivalent to LOGO if each person contributes a single observation. We therefore recommend LOGO as the default criterion for comparing longitudinal models.
+
+LFO is appropriate when researchers aim to forecast the future course of the people they have observed. When growth leveled off in our simulations, LFO selected growth curves that forecast later waves more accurately than the curves selected by LOO or LOGO. The wider use of LFO is currently limited by its computational cost, since the available approximation was unreliable in our panels and exact refitting is often impractical. Developing an efficient and reliable algorithm for panel data is therefore a priority for future research.
+
+Whether the aim is to generalize to new people or to forecast later waves, please don't LOO/WAIC your longitudinal models anymore.
+
+{{< pagebreak >}}
+
+# References {.unnumbered}
+
+::: {#refs}
+:::
+
+{{< pagebreak >}}
+
+# Model Specification and Estimation {#apx-estimation}
+
+## Candidate Models in Studies 1 and 2
+
+@tbl-apx-s1 gives the brms formulas of the candidates with independent residuals. The names are those of @tbl-cands. Each candidate whose name begins with `AR1` has the formula of its counterpart plus the term `ar(time = time, gr = id, cov = TRUE)`.
+
+::: {#tbl-apx-s1 apa-note="age and ses = standardized age and socioeconomic status; female = gender (0 or 1); z1 = unrelated predictor; x1 = predictor; x1m = mean of x1 over the person's observed waves; x1c = x1 $-$ x1m; id = person. The double bar sets the correlations of the random effects to zero."}
+
+```{r}
+tab(r"---(
+Model,brms formula
+\texttt{raw\_ri},\texttt{y \textasciitilde{} age + female + ses + z1 + x1 + (1 | id)}
+\texttt{b\_ri},\texttt{y \textasciitilde{} age + female + ses + z1 + x1c + x1m + (1 | id)}
+\texttt{raw\_x1},\texttt{y \textasciitilde{} age + female + ses + z1 + x1 + (1 + x1c || id)}
+\texttt{b\_x1},\texttt{y \textasciitilde{} age + female + ses + z1 + x1c + x1m + (1 + x1c || id)}
+\texttt{w\_x1},\texttt{y \textasciitilde{} age + female + ses + z1 + x1c + (1 + x1c || id)}
+\texttt{b\_x1z1},\texttt{y \textasciitilde{} age + female + ses + z1 + x1c + x1m + (1 + x1c + z1 || id)}
+)---") |>
+  apa_kbl("ll", w = c(15, 85))
+```
+
+Formulas of the Candidate Models in Studies 1 and 2
+:::
+
+Two conditions of Study 1 use modified formulas.
+
+*Correlated random effects.* The person-specific intercepts and slopes are generated with a correlation of 0.4. All candidates with a random slope therefore estimate the correlations of the random effects, with an $\mathrm{LKJ}(2)$ prior on the correlation matrix. The random part is `(1 + x1 | id)` in `raw_x1`, `(1 + x1c | id)` in `b_x1` and `w_x1`, and `(1 + x1c + z1 | id)` in `b_x1z1`. In this condition, `raw_x1` and `b_x1` thus differ in the random slope as well as in the person-level effect. The models with only a random intercept are unchanged.
+
+*Missing waves.* Each wave of each person is deleted with a probability of .20, independently of all variables. If fewer than two waves of a person remain, two randomly chosen waves are restored. The person mean `x1m` is computed from the remaining waves. The models with independent residuals are fitted to the remaining rows with the formulas in @tbl-apx-s1. Deleting rows would be incorrect for the autoregressive models. With `cov = TRUE`, brms takes the lag between two waves from the order of the rows, so that waves 3 and 5 would be treated as adjacent if the row of wave 4 were deleted. The data for the autoregressive models therefore keep all $T$ rows per person, with `NA` as the outcome of a deleted wave, and the formula of `AR1_b_x1`, for example, becomes
+
+```r
+y | mi() ~ age + female + ses + z1 + x1c + x1m + (1 + x1c || id) +
+  ar(time = time, gr = id, cov = TRUE)
+```
+
+With `mi()`, the missing outcomes are sampled as parameters together with the rest of the model. WAIC, LOO and LOGO are computed from the observed waves only, for all candidates.
+
+## Candidate Models in Study 3
+
+@tbl-apx-s3 gives the formulas for Study 3. The logarithmic, quadratic and spline models were also fitted without the person-level predictor `x`. With autocorrelated residuals, all models in the table except the linear one were also fitted with the `ar()` term given above.
+
+::: {#tbl-apx-s3 apa-note="x = person-level predictor; ts = $(t - 4.5) / 2$; ts2 = squared ts; lt = $\\log t$; sp1 to sp3 = basis of a natural cubic spline with three degrees of freedom; g = true logistic curve. The terms ts2, lt, sp1 to sp3 and g are centered at their mean over the waves. The definitions are for eight training waves; in the refits for LFO they are recomputed from the training waves."}
+
+```{r}
+tab(r"---(
+Curve,brms formula
+Linear,\texttt{y \textasciitilde{} x + ts + (1 + ts || id)}
+Logarithmic,\texttt{y \textasciitilde{} x + lt + (1 + lt || id)}
+Quadratic,\texttt{y \textasciitilde{} x + ts + ts2 + (1 + ts + ts2 || id)}
+Spline,\texttt{y \textasciitilde{} x + sp1 + sp2 + sp3 + (1 + ts || id)}
+True curve,\texttt{y \textasciitilde{} x + g + (1 + g || id)}
+)---") |>
+  apa_kbl("ll", w = c(20, 80))
+```
+
+Formulas of the Candidate Models in Study 3
+:::
+
+## Priors
+
+@tbl-apx-priors lists the priors. They are weakly informative on the scale of the data, in which the residuals have a standard deviation of 1 in Studies 1 and 2 and 0.7 in Study 3.
+
+::: {#tbl-apx-priors apa-note="Normal distributions are given by their mean and variance, as in the main text; brms expects the standard deviation instead of the variance. The exponential distribution is parameterized by its rate. $\\mathcal{N}^{+}$ = half-normal distribution. LKJ = Lewandowski-Kurowicka-Joe distribution. In models with AR(1) residuals, the prior for the residuals applies to the standard deviation of the innovations, and the autocorrelation is restricted to values between $-1$ and 1."}
+
+```{r}
+tab(r"---(
+Parameter,Studies 1 and 2,Study 3
+Intercept,"$\mathcal{N}(0, 5^2)$","$\mathcal{N}(0, 5^2)$"
+Regression coefficients,"$\mathcal{N}(0, 1)$","$\mathcal{N}(0, 2^2)$"
+Standard deviations of the random effects,$\mathrm{Exponential}(1)$,$\mathrm{Exponential}(1)$
+"\quad Condition with half-normal prior","$\mathcal{N}^{+}(0, 0.5^2)$",--
+Correlation of the random effects (one condition),$\mathrm{LKJ}(2)$,--
+Standard deviation of the residuals,$\mathrm{Exponential}(1)$,$\mathrm{Exponential}(1)$
+Autocorrelation of the residuals,"$\mathcal{N}(0, 0.5^2)$","$\mathcal{N}(0, 0.5^2)$"
+)---") |>
+  apa_kbl("lll", w = c(50, 25, 25))
+```
+
+Prior Distributions
+:::
+
+## Estimation
+
+All models were fitted in brms (Version 2.22.0) with cmdstanr (Version 0.8.0) and CmdStan (Version 2.36.0), using four chains and a maximum tree depth of 12. Models with independent residuals ran for 3,000 iterations per chain, half of them warm-up (`adapt_delta = 0.98`). Models with autoregressive residuals and all refits for LFO ran for 4,000 iterations, half of them warm-up (`adapt_delta = 0.99`).
+
+```{=latex}
+\Needspace{14\baselineskip}
+```
+
+The following code fits `AR1_b_x1z1`, the candidate with the most terms:
+
+```r
+brm(
+  y ~ age + female + ses + z1 + x1c + x1m + (1 + x1c + z1 || id) +
+    ar(time = time, gr = id, cov = TRUE),
+  data = d, family = gaussian(), backend = "cmdstanr",
+  prior = prior(normal(0, 5), class = "Intercept") +
+    prior(normal(0, 1), class = "b") +
+    prior(exponential(1), class = "sd") +
+    prior(exponential(1), class = "sigma") +
+    prior(normal(0, 0.5), class = "ar"),
+  chains = 4, iter = 4000, warmup = 2000,
+  control = list(adapt_delta = 0.99, max_treedepth = 12)
+)
+```
+
+## Closed-Form LOGO for Gaussian Models
+
+`marginal_logo()` computes LOGO from a single fit in three steps. The core code for complete data, about 60 lines of R, is available at <https://github.com/paul-buerkner/brms/issues/1986>.
+
+*Step 1: Density of each person.* For person $i$ with $T_i$ observed waves and posterior draw $s$, let $\mathbf{r}_i^{(s)} = \mathbf{y}_i - \mathbf{X}_i \boldsymbol\beta^{(s)}$ and $\mathbf{V}_i^{(s)} = \mathbf{Z}_i \mathbf{D}^{(s)} \mathbf{Z}_i^\top + \boldsymbol\Sigma_i^{(s)}$. The logarithm of the density in @eq-marg is
+$$
+\log p(\mathbf{y}_i \mid \theta^{(s)}) = -\frac{1}{2} \left[ T_i \log(2\pi) + \log \bigl|\mathbf{V}_i^{(s)}\bigr| + \mathbf{r}_i^{(s)\top} \bigl(\mathbf{V}_i^{(s)}\bigr)^{-1} \mathbf{r}_i^{(s)} \right].
+$$ {#eq-logdens}
+For speed, the determinant and the quadratic form are calculated from the Cholesky factor of $\boldsymbol\Sigma_i^{(s)}$ and that of a small matrix with one row per random effect (Woodbury identity). AR(1) residuals enter only through $\boldsymbol\Sigma_i^{(s)}$, whose elements depend on the number of waves between two observations. Missing waves are left out of $\mathbf{y}_i$.
+
+*Step 2: Importance weights.* The $S \times N$ matrix of these log densities is passed to `loo()`, with persons in place of observations. PSIS then gives
+$$
+\widehat{\mathrm{elpd}}_{\mathrm{LOGO}} = \sum_{i=1}^{N} \log \frac{\sum_{s=1}^{S} w_i^{(s)}\, p(\mathbf{y}_i \mid \theta^{(s)})}{\sum_{s=1}^{S} w_i^{(s)}},
+$$ {#eq-psis-logo}
+where $w_i^{(s)}$ is the Pareto-smoothed version of the ratio $1 / p(\mathbf{y}_i \mid \theta^{(s)})$.
+
+*Step 3: Refits.* If $\hat{k}$ exceeds 0.7 for person $i$, the model is refitted without person $i$. The score of person $i$ is then the logarithm of the mean of $p(\mathbf{y}_i \mid \theta^{(s)})$ over the draws of the refitted model.
+
+{{< pagebreak >}}
+
+# Why PSIS-LFO Fails in Longitudinal Panels {#apx-psis-lfo}
+
+## Importance Weights in Panel Data
+
+LFO requires the posterior based on waves 1 to $t$. PSIS-LFO avoids a new fit by reweighting posterior draws that were obtained from a different number of waves [@burkner2020approx]. The approximation works as long as the weights are similar across draws. If a few draws receive almost all the weight, the result rests on these few draws and is unreliable, which $\hat{k}$ is designed to detect [@vehtari2024pareto].
+
+Suppose that the model has been fitted to all $T$ waves and that the last wave is to be removed. In a model with independent residuals, the weight of draw $s$ is
+$$
+w^{(s)} \propto \prod_{i=1}^{N} \frac{1}{p\bigl(y_{iT} \mid \theta^{(s)}, b_i^{(s)}\bigr)}.
+$$ {#eq-psis-lfo}
+In a single time series, the product has one factor. In a panel it has one factor for every person, and each factor depends on that person's own random effects $b_i$. The factors therefore vary almost independently of one another, and the weights become more unequal with every person who is added. That importance sampling breaks down in this way when many parameters are involved is well known [@agapiou2017import].
+
+An example shows the size of the problem. Take a random-intercept model with eight waves in which the random intercept and the residuals have the same, known variance. When the last wave is removed, each person reduces the effective number of draws to about 86% on average. With 200 people the remaining fraction is $0.86^{200} \approx 10^{-13}$, so that practically no draws are left.
+
+@burkner2020approx recommend starting from a fit to the first waves and adding later ones. The weights then contain $p\bigl(y_{i,t+1} \mid \theta^{(s)}, b_i^{(s)}\bigr)$ instead of its inverse, but still one factor per person, so the same problem is to be expected. If the random effects are integrated out first, only the few parameters $\theta$ shared by all people have to be reweighted, and the number of people matters much less.
+
+## Test in Simulated Panels
+
+We tested the version that removes waves in simulated panels with eight waves and 25 to 800 people, five data sets for each combination of sample size and residual structure (independent or AR(1) with $\phi = 0.6$). The model had a random intercept and a random slope. The fit to all eight waves was reweighted to approximate the fit to the first seven, six or five waves, and the approximation was compared with exact refits. This gives 180 approximations. In a second version, the random effects were integrated out before the reweighting, so that only the shared parameters $\theta$ were reweighted.
+
+With the random effects in the weights, $\hat{k}$ exceeded 0.7 in 178 of the 180 approximations, and in all 120 with 100 or more people (@tbl-psis-lfo). The error in elpd grew with the number of people. With the random effects integrated out, $\hat{k}$ exceeded 0.7 in 41 of 180, regardless of the number of people, and the errors were small.
+
+::: {#tbl-psis-lfo apa-note="Each row summarizes 30 approximations: five data sets, two residual structures, and one, two or three waves removed. Error = median absolute difference in elpd from exact refits."}
+
+```{r}
+d <- read.csv("../data/psis_lfo.csv")
+stopifnot(nrow(d) == 180, sum(d$k_conditional > .7) == 178, all(d$k_conditional[d$N >= 100] > .7), sum(d$k_marginal > .7) == 41)
+f <- function(k, err) cbind(formatC(tapply(k, d$N, median), format = "f", digits = 2),
+  paste0(round(100 * tapply(k > .7, d$N, mean)), "\\%"), formatC(tapply(abs(err), d$N, median), format = "f", digits = 2))
+k <- c("Median $\\hat{k}$", "$\\hat{k} > 0.7$", "Error")
+out <- data.frame(sort(unique(d$N)), f(d$k_conditional, d$error_conditional), f(d$k_marginal, d$error_marginal))
+names(out) <- c("People", k, k); rownames(out) <- NULL
+apa_kbl(out, "lrrrrrr", w = c(16, 14, 14, 14, 14, 14, 14)) |>
+  add_header_above(c(" " = 1, "Random effects in the weights" = 3, "Random effects integrated out" = 3))
+```
+
+Reliability of PSIS-LFO in Panels of 25 to 800 People
+:::
+
+{{< pagebreak >}}
+
+# Computing LOGO for brms Models {#apx-logo}
+
+The function `marginal_logo()` takes a fitted brms model and returns an object of class `loo`, so that models are compared with `loo_compare()`:
+
+```r
+source("R/marginal_logo.R") # from the repository
+logo_a <- marginal_logo(fit_a, exact_refit = TRUE)
+logo_b <- marginal_logo(fit_b, exact_refit = TRUE)
+loo::loo_compare(logo_a, logo_b)
+```
+
+@apx-estimation describes the algorithm. With `exact_refit = TRUE`, the model is refitted without any person whose $\hat{k}$ exceeds 0.7. The function covers Gaussian models with random intercepts and slopes, correlated or not, for one grouping factor, with independent or AR(1) residuals (`cov = TRUE`), and missing outcomes (`y | mi()`). It stops with an error for models it does not cover, such as those with crossed random effects, splines or non-Gaussian outcomes.
+
+@tbl-bench reports the test. We simulated five data sets with six waves for each combination of sample size and residual structure, once without and once with two outlying persons. For 12 persons per data set, the scores were compared with those from a model refitted without that person. The alternative is grouped 10-fold cross-validation. In the data sets without outlying persons, `marginal_logo()` took 0.7 to 2.3 seconds once the model had been fitted, whereas refitting the model for each fold and scoring the held-out waves as `kfold()` does took between 1.6 and 48 minutes. A data set in which persons had to be refitted took `marginal_logo()` 11 to 144 seconds. For models with AR(1) residuals, `kfold()` with `joint = "group"` is also not a substitute in the version we used, because it scores each held-out wave given the person's other waves. The total elpd from `kfold()` was higher than that of LOGO calculated on the same folds, by a median of 120 points with 100 people and 506 points with 400 in the data sets without outlying persons.
+
+::: {#tbl-bench apa-note="Medians over five data sets. Times are in seconds on one processor core; the time for the function includes refits. RMSE = root mean square error of the scores per person, in points of elpd, against models refitted without that person."}
+
+```{r}
+b <- read.csv("../data/benchmark.csv")
+m <- aggregate(cbind(time_fit, time_logo, time_kfold, refits, rmse_logo) ~ N + ar + outliers, b, median)
+m <- m[order(m$outliers, m$ar, m$N), ]
+f <- function(x) formatC(x, format = "f", digits = 0, big.mark = ",")
+stopifnot(nrow(b) == 60, nrow(m) == 12)
+data.frame(Residuals = ifelse(m$ar == 1, "AR(1)", "Independent"), People = m$N, `Model fit` = f(m$time_fit),
+  `\\texttt{marginal\\_logo()}` = formatC(m$time_logo, format = "f", digits = 1), `10-fold` = f(m$time_kfold), Refits = m$refits,
+  RMSE = sprintf("%.3f", m$rmse_logo), check.names = FALSE) |>
+  apa_kbl("lrrrrrr", w = c(20, 11, 14, 22, 12, 10, 11)) |>
+  groups(c("Without outlying persons" = 6, "With two outlying persons" = 6)) |>
+  add_header_above(c(" " = 2, "Time (s)" = 3, " " = 2))
+```
+
+Time and Accuracy of LOGO Computed With `marginal_logo()`
+:::
+
+{{< pagebreak >}}
+
+# Additional Results {#apx-results}
+
+@tbl-apx-results and @fig-false-slope give further results for Studies 1 and 2, and @tbl-apx-best shows which candidate was the most accurate in Study 3.
+
+::: {#tbl-apx-results apa-note="$N = 200$ unless stated. Gain = mean improvement in elpd per 100 people when the person-level effect is added; the true gain refers to new people. Other columns = percentages of 50 data sets (2-SE rule). Slope kept = random slope of the predictor selected. `x1c` only = LOO selected the model without the person mean; LOGO never selected this model. `z1` slope favored = the random slope of `z1` is favored when both models lack an autoregressive term. With a large effect, $\\phi = 0$ and $T = 8$, leaving out the person mean costs 31 points for new people, and LOO estimates this cost at 2 points; LOO selected a model with the raw predictor in 52% of these data sets. Without the candidate `x1c` only, the loss of LOO falls from 18.4 to 7.1 points."}
+
+```{r}
+a <- subset(read.csv("../data/picks.csv"), set == "main" & rule == 2)
+cells <- c(1, 4, 7, 10, 35, 33, 2, 5, 8, 11, 36, 34, 3, 6, 9, 12, 19, 22, 23, 24, 13:18)
+pw <- function(k, cr, y) { d <- terms[terms$cell == k & terms$criterion == cr, ]; stopifnot(nrow(d) > 0); y(d) }
+col <- function(f) sapply(cells, f)
+gn <- function(cr, v) n1(col(function(k) pw(k, cr, function(d) with(d[d$contrast == "person_effect", ], mean(get(v) * 100 / N)))))
+sel <- function(cr, re) col(function(k) { d <- a[a$cell == k & a$criterion == cr, ]; stopifnot(nrow(d) == 50); 100 * mean(grepl(re, d$model)) })
+zs <- function(cr) col(function(k) pw(k, cr, function(d) with(d[d$contrast == "z1_slope_no_ar", ], 100 * mean(diff > 2 * se))))
+stopifnot(all(sel("LOGO", "^w_") == 0))
+i <- a[match(cells, a$cell), ]
+lab <- paste0(ifelse(i$N == 400, "$N = 400$, ", ""), sprintf("$\\phi = %s$, $T = %d$", i$phi, i$T))
+lab[21:26] <- c("Residual autocorrelation 0.3", "\\texttt{z1} autocorrelation 0.3", "Predictor reliability 0.7", "Half-normal prior", "Correlated random effects", "20\\% missing waves")
+data.frame(Condition = lab, True = gn("LOO", "true_new"), LOO = gn("LOO", "diff"), LOGO = gn("LOGO", "diff"), LOO = sel("LOO", "x1"), LOGO = sel("LOGO", "x1"),
+  LOO = sel("LOO", "^w_"), LOO = zs("LOO"), LOGO = zs("LOGO"), check.names = FALSE, row.names = NULL) |>
+  apa_kbl("lrrrrrrrr", w = c(39, 7, 7, 8, 7, 8, 10, 9, 10)) |>
+  groups(c("No effect ($\\Delta = 0$)" = 6, "Moderate effect ($\\Delta = 0.4$)" = 6, "Large effect ($\\Delta = 0.8$)" = 8, "Large effect, one feature changed" = 6)) |>
+  add_header_above(c(" " = 1, "Gain (points)" = 3, "Slope kept (\\\\%)" = 2, "\\\\texttt{x1c} only (\\\\%)" = 1, "\\\\texttt{z1} slope favored (\\\\%)" = 2), escape = FALSE)
+```
+
+Studies 1 and 2: Gains and Selected Terms in All Conditions
+:::
+
+![Evidence for a False Random Slope by Number of Waves](../figures/fig_false_slope.pdf){#fig-false-slope width=95% apa-note="$N = 200$, $\\phi = 0.6$ and $\\Delta = 0.8$, with 50 data sets per point. The slope belongs to `z1`, a predictor without any effect. Left: both models lack an autoregressive term. Right: both models include it."}
+
+::: {#tbl-apx-best apa-note="Percentages of 50 data sets, without the model with the true curve. Next wave = wave 9; wave after next = wave 10."}
+
+```{r}
+b <- read.csv("../data/best_candidates.csv")
+b$curve <- factor(sub("_ar$", "", sub("^[bw]_", "", b$model)), c("lin", "log", "quad", "spline"))
+stopifnot(!anyNA(b$curve))
+g <- expand.grid(task = c("next", "after", "new"), cell = c(29, 31, 32, 30), stringsAsFactors = FALSE)
+v <- t(mapply(function(k, a) 100 * prop.table(table(b$curve[b$cell == k & b$task == a])), g$cell, g$task))
+data.frame(Task = rep(c("Next wave", "Wave after next", "New people"), 4), Linear = v[, 1], Logarithmic = v[, 2], Quadratic = v[, 3], Spline = v[, 4], row.names = NULL) |>
+  apa_kbl("lrrrr", w = c(40, 15, 15, 15, 15)) |>
+  groups(c("Growth levels off, independent residuals" = 3, "Growth levels off, autocorrelated residuals" = 3, "Growth levels off, no person-level effect" = 3, "Growth continues, independent residuals" = 3))
+```
+
+Study 3: Most Accurate Candidate for Each Task
+:::

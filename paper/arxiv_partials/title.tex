@@ -1,0 +1,12 @@
+\usepackage{authblk,orcidlink}
+\title{$title$}
+$for(by-author)$
+\author{$by-author.name.literal$~\orcidlink{$by-author.orcid$}}
+$endfor$
+$for(affiliations)$
+\affil{$affiliations.department$, $affiliations.name$$if(affiliations.country)$, $affiliations.country$$endif$}
+$endfor$
+$for(by-author)$
+\affil{\href{mailto:$by-author.email$}{$by-author.email$}}
+$endfor$
+\date{}
