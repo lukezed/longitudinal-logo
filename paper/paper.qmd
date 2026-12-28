@@ -293,7 +293,7 @@ $$
 y_{it} = 0.2\,\mathrm{age}_i + 0.2\,\mathrm{female}_i + 0.2\,\mathrm{ses}_i
  + \beta_b \bar{x}_i + (\beta_w + u_{1i})\,w_{it} + u_{0i} + e_{it},
 $$ {#eq-y}
-where $\beta_w = 0.4$ is the average within-person effect, $\beta_b$ is the between-person effect, and the random intercepts and slopes are $u_{0i} \sim \mathcal{N}(0, 1)$ and $u_{1i} \sim \mathcal{N}(0, 0.45^2)$. The residuals follow $e_{it} = \phi\,e_{i,t-1} + \varepsilon_{it}$. Their variance is 1 for every value of $\phi$, so that autocorrelation is not confounded with the amount of residual variance.
+where $\beta_w = 0.4$ is the average within-person effect, $\beta_b$ is the between-person effect, and the random intercepts $u_{0i}$ and random slopes $u_{1i}$ are normally distributed with a mean of 0 (standard deviations in @apx-estimation). The residuals follow $e_{it} = \phi\,e_{i,t-1} + \varepsilon_{it}$. Their variance is 1 for every value of $\phi$, so that autocorrelation is not confounded with the amount of residual variance.
 
 The size of the person-level effect is $\Delta = \beta_b - \beta_w$, the difference between the two effects. When $\Delta = 0$, the two effects are equal. A person's average level then adds nothing beyond the predictor itself, and we say that the person-level effect is absent. We call $\Delta = 0.4$ a moderate and $\Delta = 0.8$ a large effect. The core design is a 3 (effect: $\Delta = 0, 0.4, 0.8$) $\times$ 2 (autocorrelation: $\phi = 0, 0.6$) $\times$ 2 (waves: $T = 4, 8$) design with $N = 200$. Six further conditions each change one feature of the condition with $\Delta = 0.8$, $\phi = 0.6$ and $T = 8$: weaker autocorrelation of the residuals ($\phi = 0.3$), weaker autocorrelation of the unrelated predictor described below (0.3 instead of 0.8), measurement error in the predictor (reliability 0.7), a half-normal prior with scale 0.5 on the standard deviations of the random effects, correlated random effects ($\rho = 0.4$), and 20% missing waves.
 
@@ -464,7 +464,7 @@ $$
 y_{it} = \beta_b x_i + b_{0i} + (1 + b_{1i})\,g_c(t) + e_{it}, \qquad
 g(t) = \frac{4}{1 + \exp[-0.9(t - t_0)]},
 $$ {#eq-growth}
-where $x_i \sim \mathcal{N}(0, 1)$ is a person-level predictor that does not vary over waves, so that the person-level effect is simply its coefficient $\beta_b$, $g_c(t)$ is $g(t)$ minus its mean over the eight waves, and the random effects are $b_{0i} \sim \mathcal{N}(0, 0.8^2)$ and $b_{1i} \sim \mathcal{N}(0, 0.45^2)$. The residuals have a standard deviation of 0.7. The parameter $t_0$ is the wave at which growth is fastest. With $t_0 = 3.5$, growth has largely leveled off by wave 8. With $t_0 = 7$, growth continues after the last wave.
+where $x_i \sim \mathcal{N}(0, 1)$ is a person-level predictor that does not vary over waves, so that the person-level effect is simply its coefficient $\beta_b$, and $g_c(t)$ is $g(t)$ minus its mean over the eight waves. The random effects $b_{0i}$ and $b_{1i}$ and the residuals are normally distributed with a mean of 0 (standard deviations in @apx-estimation). The parameter $t_0$ is the wave at which growth is fastest. With $t_0 = 3.5$, growth has largely leveled off by wave 8. With $t_0 = 7$, growth continues after the last wave.
 
 In three conditions growth levels off: one has independent residuals and $\beta_b = 1$, one has autocorrelated residuals ($\phi = 0.5$) and $\beta_b = 1$, and one has independent residuals and no person-level effect ($\beta_b = 0$). In the fourth, growth continues, with independent residuals and $\beta_b = 1$.
 
@@ -581,6 +581,10 @@ Whether the aim is to generalize to new people or to forecast later waves, pleas
 {{< pagebreak >}}
 
 # Model Specification and Estimation {#apx-estimation}
+
+## Standard Deviations in the Data-Generating Models
+
+In Studies 1 and 2, the random intercepts $u_{0i}$ have a standard deviation of 1 and the random slopes $u_{1i}$ have a standard deviation of 0.45. With an average within-person effect of 0.4, the within-person effect is negative for about 19% of people. In Study 3, the standard deviations are 0.8 for the random intercepts $b_{0i}$, 0.45 for the random growth rates $b_{1i}$ and 0.7 for the residuals.
 
 ## Candidate Models in Studies 1 and 2
 
