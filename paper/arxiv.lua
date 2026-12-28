@@ -45,10 +45,14 @@ local function headings(doc)
   local blocks = pandoc.Blocks({ pandoc.Header(1, "Introduction") })
   local in_appendix = false
   for _, b in ipairs(doc.blocks) do
-    if b.t == "Header" and b.identifier:match("^apx%-") and not in_appendix then
+    local appendix = b.t == "Header" and b.identifier:match("^apx%-")
+    if appendix then blocks:insert(pandoc.RawBlock("latex", "\\clearpage")) end
+    if appendix and not in_appendix then
       in_appendix = true
       blocks:insert(pandoc.RawBlock("latex", table.concat({
-        "\\clearpage\\appendix",
+        "\\appendix",
+        "\\let\\floattable\\table\\renewcommand{\\table}[1][]{\\floattable[!htbp]}", -- in place if there is room
+        "\\let\\floatfigure\\figure\\renewcommand{\\figure}[1][]{\\floatfigure[!htbp]}",
         "\\counterwithin{table}{section}\\counterwithin{figure}{section}\\counterwithin{equation}{section}",
         "\\renewcommand{\\thetable}{\\thesection\\arabic{table}}",
         "\\renewcommand{\\thefigure}{\\thesection\\arabic{figure}}",
