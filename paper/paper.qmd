@@ -61,6 +61,7 @@ format:
     fig-pos: "tbp"
     tbl-pos: "tbp"
     colorlinks: true
+    link-citations: true
     template-partials: [arxiv_partials/title.tex, arxiv_partials/before-body.tex]
     filters:
       - at: pre-ast
