@@ -530,7 +530,7 @@ LOO serves a third purpose, which is to predict a missing wave from the person's
 
 ## Strengths and Limits of LOGO
 
-LOGO is most clearly superior when a predictor differs between people and has a large effect. The advantage of LOGO also grows with the number of waves. A researcher who extends a diary study from 4 to 20 days would even become less likely to find a large person-level effect with LOO.
+LOGO is most clearly superior when a predictor differs between people and has a large effect. The advantage of LOGO also grows with the number of waves. A researcher who extends a diary study from 4 to 20 days would even become less likely to find a large person-level effect with LOO as conventionally computed.
 
 The advantage of LOGO has limits. With four waves, a person's average level is measured imprecisely, and LOGO missed even a large effect about half the time. Moderate effects were usually missed, even with 400 people. We did not study smaller samples, but LOGO has one score per person, so with fewer people a real effect will more often go undetected. When the effect was moderate or absent, LOO even selected slightly better models than LOGO in some conditions. If a model ignores autocorrelated residuals, both LOGO and LOO can favor a random slope that does not exist. We therefore advise including an autoregressive term among the candidates.
 
